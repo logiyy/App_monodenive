@@ -34,6 +34,9 @@
 
 #define VERSION "Muneco v1.0"
 
+// Una orden de la app (va aquí arriba para que Arduino la conozca antes de usarla)
+struct Orden { uint8_t d[8]; uint8_t n; };
+
 // ---------- Pines ----------
 const int IZQ = 0, DER = 1;
 const int PIN_SERVO[2] = {7, 6};                  // brazo izquierdo, brazo derecho
@@ -258,7 +261,6 @@ volatile bool conectado = false;
 volatile bool seDesconecto = false;
 
 // Las órdenes llegan en otra tarea: se guardan aquí y se ejecutan en loop().
-struct Orden { uint8_t d[8]; uint8_t n; };
 const int MAX_ORD = 16;
 Orden ordenes[MAX_ORD];
 volatile int ordIni = 0, ordN = 0;
