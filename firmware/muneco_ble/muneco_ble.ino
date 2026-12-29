@@ -1,6 +1,6 @@
 // =====================================================================
 //  MUÑECO DE NIEVE — Programa de la ESP32 con Bluetooth (BLE)
-//  ESP32-C3 Super Mini + 2 servos SG90 (brazos) + tira WS2812B
+//  ESP32-C3 Super Mini + 1 servo SG90 (mueve los dos brazos) + tira WS2812B
 // ---------------------------------------------------------------------
 //  Placa en Arduino IDE: "ESP32C3 Dev Module" (núcleo ESP32 versión 3.x)
 //  Partition Scheme:     "Minimal SPIFFS (1.9MB APP with OTA)"
@@ -12,13 +12,13 @@
 //  PENSADO PARA CUIDAR LA CORRIENTE
 //   - Bluetooth de baja energía (BLE) con potencia de radio baja (0 dBm).
 //   - Procesador a 80 MHz (suficiente y gasta menos).
-//   - Se mueve UN brazo a la vez, grado por grado, arrancando y frenando suave.
-//   - Quietos, los servos se "relajan" (sin fuerza, no gastan ni se calientan).
+//   - El servo se mueve grado por grado, arrancando y frenando suave.
+//   - Quieto, el servo se "relaja" (sin fuerza, no gasta ni se calienta).
 //   - Las luces tienen límite de corriente y de brillo.
 //   - Si la app se desconecta, se apaga el modo automático y el modo fiesta.
 // ---------------------------------------------------------------------
 //  CONEXIONES
-//   Servo brazo izquierdo: GPIO7     Servo brazo derecho: GPIO6
+//   Servo de los brazos:   GPIO7
 //   Tira WS2812B (DIN):    GPIO10 (con resistencia de 330 Ω)
 //   LED de la placa:       GPIO8 (parpadea mientras espera la conexión)
 //   "Izquierdo" y "derecho" son como se ve el muñeco de frente (igual que en la app).
@@ -39,15 +39,18 @@ struct Orden { uint8_t d[8]; uint8_t n; };
 
 // ---------- Pines ----------
 const int IZQ = 0, DER = 1;
-const int PIN_SERVO[2] = {7, 6};                  // brazo izquierdo, brazo derecho
+const int PIN_SERVO = 7;                          // servo que mueve los brazos
 #define PIN_LED 10                                // DIN de la tira
 const int LED_PLACA = 8;                          // se enciende con LOW
 
 // ---------- Brazos ----------
-// Ángulo del servo con el brazo abajo y con el brazo arriba.
-// Si un brazo se mueve al revés, intercambia sus dos números.
-const int ANG_ABAJO[2]  = {55, 125};
-const int ANG_ARRIBA[2] = {125, 55};
+// La app tiene 4 posturas; con un solo servo cada una es un ángulo.
+// Prueba y ajusta estos números (el mecanismo aguanta de 65 a 115).
+// Si los brazos suben cuando deberían bajar, intercambia 115 y 65.
+const int ANG_NORMAL = 115;          // los dos brazos arriba
+const int ANG_ABAJO  = 65;           // los dos brazos abajo
+const int ANG_IZQ    = 90;           // "izquierdo arriba"  (con un servo: a la mitad)
+const int ANG_DER    = 90;           // "derecho arriba"    (con un servo: a la mitad)
 const int SERVO_US_MIN = 500, SERVO_US_MAX = 2400; // pulso para 0° y 180°
 const int MS_POR_GRADO = 14;                       // a velocidad 100 %
 const unsigned long RELAJAR_TRAS = 800;            // quieto 0,8 s -> relajar
@@ -119,41 +122,44 @@ void guardarAjustes() {
 // =====================================================================
 const uint32_t SERVO_HZ = 50;
 const uint8_t  SERVO_BITS = 14;
-bool activo[2] = {false, false};
-int  ang[2];                         // ángulo actual de cada servo
-bool arriba[2] = {true, true};       // posición pedida (true = brazo arriba)
-int  desde[2];                       // ángulo donde empezó el movimiento (para frenar suave)
+bool activo = false;
+int  ang;                            // ángulo actual del servo
+bool arriba[2] = {true, true};       // postura pedida por la app (true = brazo arriba)
+int  desde;                          // ángulo donde empezó el movimiento (para frenar suave)
 
 uint32_t usADuty(int us) { return (uint32_t)((uint64_t)us * ((1u << SERVO_BITS) - 1) / 20000u); }
-int meta(int s) { return arriba[s] ? ANG_ARRIBA[s] : ANG_ABAJO[s]; }
 
-void escribirServo(int s) {
-  int us = SERVO_US_MIN + (long)constrain(ang[s], 0, 180) * (SERVO_US_MAX - SERVO_US_MIN) / 180;
-  if (!activo[s]) {
-    ledcAttach(PIN_SERVO[s], SERVO_HZ, SERVO_BITS);
-    activo[s] = true;
+int meta() {                         // ángulo de la postura pedida
+  if (arriba[IZQ] && arriba[DER]) return ANG_NORMAL;
+  if (!arriba[IZQ] && !arriba[DER]) return ANG_ABAJO;
+  return arriba[IZQ] ? ANG_IZQ : ANG_DER;
+}
+
+void escribirServo() {
+  int us = SERVO_US_MIN + (long)constrain(ang, 0, 180) * (SERVO_US_MAX - SERVO_US_MIN) / 180;
+  if (!activo) {
+    ledcAttach(PIN_SERVO, SERVO_HZ, SERVO_BITS);
+    activo = true;
   }
-  ledcWrite(PIN_SERVO[s], usADuty(us));
+  ledcWrite(PIN_SERVO, usADuty(us));
 }
 
 void relajarServos() {
-  for (int s = 0; s < 2; s++) {
-    if (!activo[s]) continue;
-    ledcDetach(PIN_SERVO[s]);
-    pinMode(PIN_SERVO[s], OUTPUT);
-    digitalWrite(PIN_SERVO[s], LOW);
-    activo[s] = false;
-  }
+  if (!activo) return;
+  ledcDetach(PIN_SERVO);
+  pinMode(PIN_SERVO, OUTPUT);
+  digitalWrite(PIN_SERVO, LOW);
+  activo = false;
 }
 
 void pedirBrazo(int s, bool a) {
   if (s < 0 || s > 1) return;
-  if (arriba[s] == a && ang[s] == meta(s)) return;
+  if (arriba[s] == a) return;
   arriba[s] = a;
-  desde[s] = ang[s];
+  desde = ang;
 }
 
-bool brazosQuietos() { return ang[IZQ] == meta(IZQ) && ang[DER] == meta(DER); }
+bool brazosQuietos() { return ang == meta(); }
 
 // =====================================================================
 //  MODO AUTOMÁTICO Y MODO FIESTA
@@ -161,7 +167,7 @@ bool brazosQuietos() { return ang[IZQ] == meta(IZQ) && ang[DER] == meta(DER); }
 bool automatico = false;
 bool fiesta = false;
 const bool SECUENCIA[][2] = {        // {izquierdo arriba, derecho arriba}
-  {true, false}, {false, true}, {true, false}, {false, true}, {true, true}, {false, false}, {true, true}
+  {false, false}, {true, true}, {false, false}, {true, true}, {true, false}, {true, true}
 };
 const int N_SEC = sizeof(SECUENCIA) / sizeof(SECUENCIA[0]);
 int pasoAuto = 0;
@@ -190,24 +196,23 @@ void actualizarAutomatico() {
 }
 
 // =====================================================================
-//  MOVER: un brazo a la vez, grado por grado, frenando al llegar
+//  MOVER: grado por grado, frenando al llegar
 // =====================================================================
 unsigned long tSiguiente = 0, tQuieto = 0;
 
 void actualizarServos() {
   unsigned long ahora = millis();
-  int s = (ang[IZQ] != meta(IZQ)) ? IZQ : ((ang[DER] != meta(DER)) ? DER : -1);
-  if (s < 0) {
+  int m = meta();
+  if (ang == m) {
     if (ahora - tQuieto > RELAJAR_TRAS) relajarServos();
     return;
   }
   tQuieto = ahora;
   if ((long)(ahora - tSiguiente) < 0) return;
-  int m = meta(s);
-  ang[s] += (m > ang[s]) ? 1 : -1;
-  escribirServo(s);
+  ang += (m > ang) ? 1 : -1;
+  escribirServo();
   int ms = MS_POR_GRADO * 100 / velMov;
-  int recorrido = min(abs(ang[s] - desde[s]), abs(m - ang[s]));
+  int recorrido = min(abs(ang - desde), abs(m - ang));
   if (recorrido < 6) ms += (6 - recorrido) * 4;    // arranca y frena suave
   tSiguiente = ahora + ms;
 }
@@ -464,14 +469,11 @@ void setup() {
   pixeles.begin();
   apagarTira();
 
-  // Brazos a la posición normal (arriba), uno por uno (evita el pico de corriente)
+  // Brazos a la posición normal (arriba)
   delay(500);
-  for (int s = 0; s < 2; s++) {
-    ang[s] = ANG_ARRIBA[s];
-    desde[s] = ang[s];
-    escribirServo(s);
-    delay(400);
-  }
+  ang = ANG_NORMAL;
+  desde = ang;
+  escribirServo();
   tQuieto = millis();
 
   // Bluetooth
