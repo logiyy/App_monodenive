@@ -6,7 +6,7 @@
 //  Partition Scheme:     "Minimal SPIFFS (1.9MB APP with OTA)"
 //                        (necesario para poder actualizar desde la app)
 //  USB CDC On Boot:      "Enabled"
-//  Biblioteca:           FastLED (para la tira). Los servos usan el PWM
+//  Biblioteca:           Adafruit NeoPixel (para la tira). Los servos usan el PWM
 //                        (LEDC) que ya trae la ESP32.
 // ---------------------------------------------------------------------
 //  PENSADO PARA CUIDAR LA CORRIENTE
@@ -30,7 +30,7 @@
 #include <BLE2902.h>
 #include <Update.h>
 #include <Preferences.h>
-#include <FastLED.h>
+#include <Adafruit_NeoPixel.h>
 
 #define VERSION "Muneco v1.0"
 
@@ -58,8 +58,13 @@ const unsigned long RELAJAR_TRAS = 800;            // quieto 0,8 s -> relajar
 #define MAX_MA    500                // límite de corriente de las luces
 #define BRILLO_MAX 150               // brillo al 100 % de la app (de 255): cuida la corriente
 
-CRGB leds[NUM_LEDS];
-CRGB* tira = leds + USAR_P0;         // tira[0] = primer LED visible (se salta P0)
+Adafruit_NeoPixel pixeles(NUM_LEDS, PIN_LED, NEO_GRB + NEO_KHZ800);
+
+// Aquí se "pinta" cada efecto a todo color; el brillo y el límite de corriente
+// se aplican al final, en mostrarTira(). Así los efectos no pierden color.
+struct Color { uint8_t r, g, b; };
+Color buf[NUM_LEDS];
+Color* tira = buf + USAR_P0;         // tira[0] = primer LED visible (se salta P0)
 const int NV = NUM_LEDS - USAR_P0;   // cuántos LEDs visibles hay
 
 // ---------- Bluetooth (mismos UUID que la app) ----------
@@ -211,7 +216,46 @@ void actualizarServos() {
 //  LUCES
 // =====================================================================
 bool lucesCambiaron = true;
-uint8_t tonoArcoiris = 0;
+uint16_t tonoArcoiris = 0;           // 0..65535 (una vuelta completa de colores)
+
+Color rgb(uint8_t r, uint8_t g, uint8_t b) { Color c = {r, g, b}; return c; }
+const Color NEGRO = {0, 0, 0}, BLANCO = {255, 255, 255};
+
+Color hsv(uint16_t tono) {           // color puro del arcoíris (tono 0..65535)
+  uint32_t c = Adafruit_NeoPixel::ColorHSV(tono, 255, 255);
+  return rgb(c >> 16, c >> 8, c);
+}
+
+void rellenar(Color c) { for (int i = 0; i < NV; i++) tira[i] = c; }
+
+void arcoiris(uint16_t inicio) {     // reparte todos los colores en la tira
+  for (int i = 0; i < NV; i++) tira[i] = hsv(inicio + (uint32_t)i * 65536 / NV);
+}
+
+void acercar(Color& c, Color meta, uint8_t paso) {   // mezcla poco a poco hacia "meta"
+  c.r += ((int)meta.r - c.r) * paso / 256;
+  c.g += ((int)meta.g - c.g) * paso / 256;
+  c.b += ((int)meta.b - c.b) * paso / 256;
+}
+
+void apagarTira() {
+  pixeles.clear();
+  pixeles.show();
+}
+
+// Manda los colores a la tira con el brillo elegido y sin pasar de MAX_MA.
+void mostrarTira() {
+  uint32_t escala = (uint32_t)brillo * BRILLO_MAX / 100;          // 0..255
+  // Cada color de cada LED gasta hasta ~20 mA a todo brillo.
+  uint32_t suma = 0;
+  for (int i = 0; i < NV; i++) suma += tira[i].r + tira[i].g + tira[i].b;
+  uint32_t ma = suma * escala / 255 * 20 / 255 + NUM_LEDS;        // + ~1 mA por LED encendido en reposo
+  if (ma > MAX_MA) escala = escala * MAX_MA / ma;
+  for (int i = 0; i < NV; i++)
+    pixeles.setPixelColor(i + USAR_P0, tira[i].r * escala / 255, tira[i].g * escala / 255, tira[i].b * escala / 255);
+  if (USAR_P0) pixeles.setPixelColor(0, 0, 0, 6);                  // P0 siempre tenue
+  pixeles.show();
+}
 
 void actualizarLuces() {
   static unsigned long t = 0;
@@ -220,34 +264,32 @@ void actualizarLuces() {
   t = millis();
 
   if (!tiraOn) {
-    if (!apagada || lucesCambiaron) { FastLED.clear(); FastLED.show(); apagada = true; lucesCambiaron = false; }
+    if (!apagada || lucesCambiaron) { apagarTira(); apagada = true; lucesCambiaron = false; }
     return;
   }
   apagada = false;
 
-  CRGB c = blanco ? CRGB(255, 220, 180) : CRGB(CHSV((uint8_t)(hue * 255L / 359), 255, 255));
+  Color c = blanco ? rgb(255, 220, 180) : hsv((uint32_t)hue * 65536 / 360);
   int efecto = fiesta ? 4 : modo;
   if (efecto == 0) {                                     // fijo: solo se manda cuando cambia
     if (!lucesCambiaron) return;
-    fill_solid(tira, NV, c);
+    rellenar(c);
   } else if (efecto == 1) {                              // parpadeo
     unsigned long periodo = 1100 - velLuz * 100;
-    fill_solid(tira, NV, ((millis() / periodo) % 2) ? CRGB::Black : c);
+    rellenar(((millis() / periodo) % 2) ? NEGRO : c);
   } else if (efecto == 2) {                              // arcoíris que avanza
-    tonoArcoiris += velLuz;
-    fill_rainbow(tira, NV, tonoArcoiris, max(1, 255 / NV));
+    tonoArcoiris += velLuz * 256;
+    arcoiris(tonoArcoiris);
   } else if (efecto == 3) {                              // nieve: el color de fondo con destellos blancos
-    CRGB fondo = c; fondo.nscale8(70);
-    for (int i = 0; i < NV; i++) nblend(tira[i], fondo, 8 + velLuz * 2);
-    if (random8() < 20 + velLuz * 8) tira[random16(NV)] = CRGB::White;
+    Color fondo = rgb(c.r * 70 / 255, c.g * 70 / 255, c.b * 70 / 255);
+    for (int i = 0; i < NV; i++) acercar(tira[i], fondo, 8 + velLuz * 2);
+    if (random(256) < 20 + velLuz * 8) tira[random(NV)] = BLANCO;
   } else {                                               // fiesta: arcoíris rápido con destellos
-    tonoArcoiris += 6;
-    fill_rainbow(tira, NV, tonoArcoiris, max(1, 255 / NV));
-    if (random8() < 90) tira[random16(NV)] = CRGB::White;
+    tonoArcoiris += 1536;
+    arcoiris(tonoArcoiris);
+    if (random(256) < 90) tira[random(NV)] = BLANCO;
   }
-  if (USAR_P0) leds[0] = CRGB(0, 0, 6);                  // P0 siempre tenue
-  FastLED.setBrightness(brillo * BRILLO_MAX / 100);
-  FastLED.show();
+  mostrarTira();
   lucesCambiaron = false;
 }
 
@@ -419,10 +461,8 @@ void setup() {
   cargarAjustes();
 
   // Luces
-  FastLED.addLeds<WS2812B, PIN_LED, GRB>(leds, NUM_LEDS);
-  FastLED.setMaxPowerInVoltsAndMilliamps(5, MAX_MA);
-  FastLED.clear();
-  FastLED.show();
+  pixeles.begin();
+  apagarTira();
 
   // Brazos a la posición normal (arriba), uno por uno (evita el pico de corriente)
   delay(500);
@@ -484,7 +524,7 @@ void loop() {
   if (otaActivo) {                              // durante la actualización: quieto, sin fuerza y sin luces
     static bool lucesApagadas = false;
     relajarServos();
-    if (!lucesApagadas) { FastLED.clear(); FastLED.show(); lucesApagadas = true; }
+    if (!lucesApagadas) { apagarTira(); lucesApagadas = true; }
   } else {
     actualizarAutomatico();
     actualizarServos();

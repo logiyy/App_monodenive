@@ -42,7 +42,7 @@ Si sale una ❌ roja, entra a la ejecución, copia el error y pásamelo.
 1. Placa: **ESP32C3 Dev Module** (núcleo ESP32 de Espressif, versión 3.x).
 2. Herramientas → **Partition Scheme: "Minimal SPIFFS (1.9MB APP with OTA)"**.
 3. Herramientas → **USB CDC On Boot: Enabled**.
-4. Biblioteca: **FastLED** (la misma del árbol). Los servos no necesitan biblioteca.
+4. Biblioteca: **Adafruit NeoPixel** (de Adafruit, en el Administrador de bibliotecas). Los servos no necesitan biblioteca.
 5. Programa → **Exportar binario compilado**. En la carpeta del programa aparece `build/…/muneco_ble.ino.merged.bin` (es el "completo").
 
 **App (Flutter 3.24):** dentro de `app/` corre

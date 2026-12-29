@@ -20,8 +20,8 @@ jobs:
           arduino-cli core update-index
           arduino-cli core install esp32:esp32@3.0.7
 
-      - name: Instalar biblioteca FastLED (tira de luces)
-        run: arduino-cli lib install "FastLED@3.9.16"
+      - name: Instalar biblioteca Adafruit NeoPixel (tira de luces)
+        run: arduino-cli lib install "Adafruit NeoPixel@1.12.3"
 
       - name: Compilar
         run: |
