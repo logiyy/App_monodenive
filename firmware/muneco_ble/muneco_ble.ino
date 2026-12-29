@@ -45,15 +45,17 @@ const int LED_PLACA = 8;                          // se enciende con LOW
 
 // ---------- Brazos ----------
 // La app tiene 4 posturas; con un solo servo cada una es un ángulo.
-// Prueba y ajusta estos números (el mecanismo aguanta de 65 a 115).
-// Si los brazos suben cuando deberían bajar, intercambia 115 y 65.
-const int ANG_NORMAL = 115;          // los dos brazos arriba
-const int ANG_ABAJO  = 65;           // los dos brazos abajo
+// Si el servo zumba o se esfuerza al llegar, ese número va más allá de lo que
+// el mecanismo deja: acércalo a 90 de 5 en 5 hasta que llegue suave.
+// Si los brazos suben cuando deberían bajar, intercambia ANG_NORMAL y ANG_ABAJO.
+const int ANG_NORMAL = 105;          // los dos brazos arriba
+const int ANG_ABAJO  = 75;           // los dos brazos abajo
 const int ANG_IZQ    = 90;           // "izquierdo arriba"  (con un servo: a la mitad)
 const int ANG_DER    = 90;           // "derecho arriba"    (con un servo: a la mitad)
 const int SERVO_US_MIN = 500, SERVO_US_MAX = 2400; // pulso para 0° y 180°
-const int MS_POR_GRADO = 14;                       // a velocidad 100 %
-const unsigned long RELAJAR_TRAS = 800;            // quieto 0,8 s -> relajar
+const int MS_POR_GRADO = 22;                       // a velocidad 100 % (más grande = más lento)
+const unsigned long RELAJAR_TRAS = 300;            // al llegar, en 0,3 s se relaja y deja de empujar
+const int SERVO_INICIO = 90;                       // al encender va a la mitad del recorrido
 
 // ---------- Tira de luces ----------
 #define NUM_LEDS  81                 // cuántos LEDs tiene la tira (con el P0)
@@ -211,9 +213,11 @@ void actualizarServos() {
   if ((long)(ahora - tSiguiente) < 0) return;
   ang += (m > ang) ? 1 : -1;
   escribirServo();
-  int ms = MS_POR_GRADO * 100 / velMov;
-  int recorrido = min(abs(ang - desde), abs(m - ang));
-  if (recorrido < 6) ms += (6 - recorrido) * 4;    // arranca y frena suave
+  // Suave: lento al arrancar, más rápido a la mitad y lento al llegar (curva seno).
+  int total = max(1, abs(m - desde));
+  float f = (abs(ang - desde) - 0.5f) / total;     // 0 = empezando, 1 = llegando
+  float lento = 1.0f + 3.0f * (1.0f - sinf(PI * constrain(f, 0.0f, 1.0f)));
+  int ms = (int)(MS_POR_GRADO * lento) * 100 / velMov;
   tSiguiente = ahora + ms;
 }
 
@@ -469,11 +473,12 @@ void setup() {
   pixeles.begin();
   apagarTira();
 
-  // Brazos a la posición normal (arriba)
+  // Al encender: el servo va a la mitad y desde ahí sube suave a la posición normal
   delay(500);
-  ang = ANG_NORMAL;
+  ang = SERVO_INICIO;
   desde = ang;
   escribirServo();
+  delay(400);
   tQuieto = millis();
 
   // Bluetooth
