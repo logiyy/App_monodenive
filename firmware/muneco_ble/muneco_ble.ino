@@ -10,7 +10,8 @@
 //                        (LEDC) que ya trae la ESP32.
 // ---------------------------------------------------------------------
 //  PENSADO PARA CUIDAR LA CORRIENTE
-//   - Bluetooth de baja energía (BLE) con potencia de radio baja (0 dBm).
+//   - Bluetooth de baja energía (BLE). La radio va a +9 dBm porque la antena de la
+//     Super Mini es débil; aun así, BLE gasta muy poco.
 //   - Procesador a 80 MHz (suficiente y gasta menos).
 //   - El servo se mueve grado por grado, arrancando y frenando suave.
 //   - Quieto, el servo se "relaja" (sin fuerza, no gasta ni se calienta).
@@ -483,7 +484,10 @@ void setup() {
 
   // Bluetooth
   BLEDevice::init("Muneco");
-  BLEDevice::setPower(ESP_PWR_LVL_N0);          // 0 dBm: alcanza ~10 m y consume poco
+  // +9 dBm: la antena de la Super Mini es débil; con más potencia el teléfono la encuentra mejor.
+  BLEDevice::setPower(ESP_PWR_LVL_P9, ESP_BLE_PWR_TYPE_DEFAULT);
+  BLEDevice::setPower(ESP_PWR_LVL_P9, ESP_BLE_PWR_TYPE_ADV);      // al anunciarse
+  BLEDevice::setPower(ESP_PWR_LVL_P9, ESP_BLE_PWR_TYPE_SCAN);
   BLEDevice::setMTU(247);
   servidor = BLEDevice::createServer();
   servidor->setCallbacks(new AlConectar());
@@ -508,7 +512,9 @@ void setup() {
   serv->start();
   BLEAdvertising* anuncio = BLEDevice::getAdvertising();
   anuncio->addServiceUUID(UUID_SERVICIO);
-  anuncio->setScanResponse(true);
+  anuncio->setScanResponse(true);             // el nombre "Muneco" va en la respuesta
+  anuncio->setMinInterval(0x30);              // se anuncia cada 30 a 60 ms: el teléfono
+  anuncio->setMaxInterval(0x60);              // la encuentra mucho más rápido
   BLEDevice::startAdvertising();
 }
 
@@ -524,7 +530,7 @@ void loop() {
       pedirBrazo(DER, true);
       lucesCambiaron = true;
     }
-    delay(100);
+    delay(300);                                 // deja que el Bluetooth termine de desconectar
     BLEDevice::startAdvertising();
   }
 

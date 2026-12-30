@@ -114,15 +114,20 @@ class Muneco extends ChangeNotifier {
     _cambiar(Estado.buscando);
     final completer = Completer<BluetoothDevice?>();
     await _subScan?.cancel();
+    // Se busca sin filtro y se reconoce al muñeco por su servicio o por su nombre:
+    // algunos celulares fallan con el filtro y no encuentran nada.
     _subScan = FlutterBluePlus.scanResults.listen((lista) {
       for (final r in lista) {
-        if (!completer.isCompleted) completer.complete(r.device);
+        final esMuneco = r.advertisementData.serviceUuids.contains(uuidServicio) ||
+            r.advertisementData.advName == 'Muneco' ||
+            r.device.platformName == 'Muneco';
+        if (esMuneco && !completer.isCompleted) completer.complete(r.device);
       }
     });
     try {
-      await FlutterBluePlus.startScan(withServices: [uuidServicio], timeout: const Duration(seconds: 8));
+      await FlutterBluePlus.startScan(timeout: const Duration(seconds: 12), androidScanMode: AndroidScanMode.lowLatency);
     } catch (_) {}
-    final encontrado = await completer.future.timeout(const Duration(seconds: 9), onTimeout: () => null);
+    final encontrado = await completer.future.timeout(const Duration(seconds: 13), onTimeout: () => null);
     await _subScan?.cancel();
     try {
       await FlutterBluePlus.stopScan();
@@ -139,7 +144,7 @@ class Muneco extends ChangeNotifier {
   Future<void> _conectarA(BluetoothDevice d) async {
     _cambiar(Estado.conectando);
     try {
-      await d.connect(timeout: const Duration(seconds: 10), autoConnect: false);
+      await d.connect(timeout: const Duration(seconds: 15), autoConnect: false);
       try {
         await d.requestMtu(247);
       } catch (_) {}
